@@ -1,0 +1,625 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>KSB · Zuschlag-Check</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<script src="https://unpkg.com/recharts@2.12.7/umd/Recharts.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@300;400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap');
+  *,*::before,*::after{box-sizing:border-box;margin:0;padding:0;}
+  body{font-family:'IBM Plex Sans',system-ui,sans-serif;background:#F4F6FA;color:#0A1628;}
+  .pm{font-family:'IBM Plex Mono',ui-monospace,monospace;}
+  .num{font-family:'IBM Plex Mono',ui-monospace,monospace;font-feature-settings:'tnum' 1;}
+  .bg-grid{background-image:linear-gradient(rgba(0,55,145,.04) 1px,transparent 1px),linear-gradient(90deg,rgba(0,55,145,.04) 1px,transparent 1px);background-size:24px 24px;}
+  @keyframes sp{to{transform:rotate(360deg);}}.spin{animation:sp 60s linear infinite;transform-origin:center;}
+  @keyframes fsp{to{transform:rotate(360deg);}}.fspin{animation:fsp .9s linear infinite;}
+  @keyframes fadeUp{from{opacity:0;transform:translateY(4px);}to{opacity:1;transform:none;}}.fade{animation:fadeUp .2s ease both;}
+  .rh:hover{background:#E8EEF7;}
+  .blv{background:#D1FAE5;color:#065F46;font-size:9px;padding:2px 6px;border-radius:2px;font-family:'IBM Plex Mono';}
+  .bdm{background:#FEF3C7;color:#92400E;font-size:9px;padding:2px 6px;border-radius:2px;font-family:'IBM Plex Mono';}
+  .bws{background:#EDE9FE;color:#5B21B6;font-size:9px;padding:2px 6px;border-radius:2px;font-family:'IBM Plex Mono';}
+  input[type=number]{-moz-appearance:textfield;}
+  input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;}
+  input:focus{outline:2px solid #003791;outline-offset:0;}
+  button:focus{outline:none;}
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel">
+const { useState, useEffect, useCallback, useRef } = React;
+const { LineChart, Line, ResponsiveContainer, ReferenceLine } = Recharts;
+
+// ── THEME ──────────────────────────────────────────────────
+const K = {
+  blue:'#003791', blueLight:'#0079C8', blueDark:'#001F4F', blueMist:'#E8EEF7',
+  ink:'#0A1628', inkSoft:'#475569', inkMuted:'#94A3B8',
+  surfaceAlt:'#F4F6FA', border:'#E5E9F0', borderStrong:'#CBD5E1',
+  supplier:'#9F1239', buyer:'#0F766E', neutral:'#B45309',
+  bull:'#16A34A', bear:'#DC2626',
+};
+const ECB_JAN2020 = 1.1193;
+
+// ── WERKSTOFF-DATENBANK ────────────────────────────────────
+const WERKSTOFFE = {
+  '1.4408':{ name:'1.4408 (CF8M)', beschreibung:'Austenitischer CrNiMo-Stahlguss, Standard Pumpengehäuse',
+    anteile:{ni:11,fe:65,cu:0,al:0,ng:0,ru:0,br:2}, rohstoffAnteilImZuschlag:68,
+    hinweis:'Alloy-Surcharge Ni- und Mo-dominiert. Chrom ~19% (nicht im Dashboard).' },
+  '1.4517':{ name:'1.4517 (GX2CrNiMoCuN25-6-3-3)', beschreibung:'Superduplex-Stahlguss, hohe Korrosionsbeständigkeit',
+    anteile:{ni:6,fe:60,cu:3,al:0,ng:0,ru:0,br:2}, rohstoffAnteilImZuschlag:72,
+    hinweis:'Ni + Mo + Cu maßgeblich. Chrom ~25% (nicht im Dashboard).' },
+  '1.4571':{ name:'1.4571 (X6CrNiMoTi17-12-2)', beschreibung:'Ti-stabilisierter austenitischer Stahl',
+    anteile:{ni:11,fe:67,cu:0,al:0,ng:0,ru:0,br:2}, rohstoffAnteilImZuschlag:65,
+    hinweis:'Ti-Anteil ~0.5% vernachlässigbar. Ni-dominiert.' },
+  '1.0619':{ name:'1.0619 (GP240GH)', beschreibung:'Unlegierter Stahlguss, Druckbehälter',
+    anteile:{ni:0,fe:95,cu:0,al:0,ng:3,ru:0,br:2}, rohstoffAnteilImZuschlag:55,
+    hinweis:'Schrottpreis (≈ Eisenerz) + Energiekosten dominieren.' },
+  'GJL-250':{ name:'GJL-250 (EN-GJL-250)', beschreibung:'Grauguss mit Lamellengrafit',
+    anteile:{ni:0,fe:92,cu:0,al:0,ng:5,ru:0,br:2}, rohstoffAnteilImZuschlag:50,
+    hinweis:'Schrottpreis ~50%, Rest Energie (Gas/Strom).' },
+  'GJS-400':{ name:'GJS-400 (EN-GJS-400)', beschreibung:'Sphäroguss (Kugelgrafit)',
+    anteile:{ni:0,fe:93,cu:0,al:0,ng:4,ru:0,br:2}, rohstoffAnteilImZuschlag:52,
+    hinweis:'Wie GJL-250 + Mg-Behandlung (vernachlässigbar im Zuschlag).' },
+  'C-276':{ name:'Hastelloy C-276 (2.4819)', beschreibung:'Nickelbasislegierung, extreme Korrosionsbeständigkeit',
+    anteile:{ni:57,fe:5,cu:0,al:0,ng:0,ru:0,br:2}, rohstoffAnteilImZuschlag:80,
+    hinweis:'Ni-Marktpreis dominiert (~80% der Materialkosten).' },
+  'CuSn10':{ name:'Bronze CuSn10', beschreibung:'Zinnbronze, Lager- und Buchsenwerkstoffe',
+    anteile:{ni:0,fe:0,cu:88,al:0,ng:1,ru:0,br:1}, rohstoffAnteilImZuschlag:85,
+    hinweis:'Kupfer ~88-90%: DEL-Notiz ist direkter Preistreiber.' },
+};
+
+const WERKSTOFF_ALIASES = {
+  '1.4408':'1.4408','cf8m':'1.4408','14408':'1.4408',
+  '1.4517':'1.4517','gx2crnimocu':'1.4517','superduplex':'1.4517','14517':'1.4517',
+  '1.4571':'1.4571','14571':'1.4571',
+  '1.0619':'1.0619','gp240gh':'1.0619','10619':'1.0619',
+  'gjl':'GJL-250','gjl250':'GJL-250','gjl-250':'GJL-250','grauguss':'GJL-250',
+  'gjs':'GJS-400','gjs400':'GJS-400','gjs-400':'GJS-400',
+  'c276':'C-276','c-276':'C-276','hastelloy':'C-276','2.4819':'C-276',
+  'cusn10':'CuSn10','bronze':'CuSn10','cusn':'CuSn10',
+};
+
+const lookupWerkstoff = (input) => {
+  const key = input.trim().toLowerCase().replace(/\s+/g,'').replace(/\.0+(\d)/g,'.$1');
+  if (WERKSTOFF_ALIASES[key]) return WERKSTOFFE[WERKSTOFF_ALIASES[key]];
+  for (const [alias, wkey] of Object.entries(WERKSTOFF_ALIASES)) {
+    if (key.includes(alias) || alias.includes(key)) return WERKSTOFFE[wkey];
+  }
+  return null;
+};
+
+// ── ROHSTOFF-DEFINITIONEN ──────────────────────────────────
+const DEFS = [
+  { key:'cu', name:'Copper',     unit:'$/mt',    wbCode:'PCOPP',     baselineEUR:5508,  spotUSD:13800, toEurPerKg:v=>(v/1.05)/1000, label:'Kupfer',    surchargeNote:'DEL-Notiz (Düsseldorf)' },
+  { key:'al', name:'Aluminium',  unit:'$/mt',    wbCode:'PBALUM',    baselineEUR:1608,  spotUSD:2650,  toEurPerKg:v=>(v/1.05)/1000, label:'Aluminium', surchargeNote:'LME + Legierungsaufschlag' },
+  { key:'ni', name:'Nickel',     unit:'$/mt',    wbCode:'PNICK',     baselineEUR:12575, spotUSD:16500, toEurPerKg:v=>(v/1.05)/1000, label:'Nickel',    surchargeNote:'Alloy-Surcharge Edelstahl/Duplex' },
+  { key:'fe', name:'Iron Ore',   unit:'$/dmt',   wbCode:'PIORECR',   baselineEUR:83,    spotUSD:100,   toEurPerKg:v=>(v/1.05)/1000, label:'Eisenerz',  surchargeNote:'Grauguss / Sphäroguss' },
+  { key:'br', name:'Brent',      unit:'$/bbl',   wbCode:'POILBRENT', baselineEUR:59,    spotUSD:78,    toEurPerKg:v=>(v/1.05)/135,  label:'Brent',     surchargeNote:'Energie / Logistik' },
+  { key:'ng', name:'Nat Gas EU', unit:'$/MMBtu', wbCode:'PNGASEU',   baselineEUR:5.2,   spotUSD:12,    toEurPerKg:v=>(v/1.05)/0.0489, label:'Erdgas', surchargeNote:'TTF · Gaszuschlag Gießerei' },
+  { key:'ru', name:'Rubber',     unit:'$/kg',    wbCode:'PRUBBERSG', baselineEUR:1.35,  spotUSD:1.85,  toEurPerKg:v=>v/1.05,         label:'Kautschuk', surchargeNote:'RSS3 · Dichtungen' },
+];
+
+// ── DEMO DATA ──────────────────────────────────────────────
+const ANCHORS = {
+  cu:[[2020,1,6174],[2020,4,4960],[2020,9,6700],[2021,2,8800],[2021,5,10150],[2022,3,10450],[2022,8,7640],[2023,1,8400],[2023,7,8300],[2024,1,8500],[2024,5,10500],[2025,1,9300],[2025,5,9500]],
+  al:[[2020,1,1805],[2020,4,1445],[2020,10,1820],[2021,4,2390],[2021,10,3240],[2022,3,3500],[2022,9,2160],[2023,1,2530],[2023,7,2200],[2024,1,2180],[2024,5,2700],[2025,1,2640],[2025,5,2650]],
+  ni:[[2020,1,14075],[2020,4,11500],[2021,2,18500],[2021,9,19800],[2022,3,48000],[2022,6,22000],[2022,12,14000],[2023,6,19000],[2024,1,16000],[2024,6,17000],[2025,1,15500],[2025,5,16500]],
+  fe:[[2020,1,92],[2020,6,100],[2021,5,227],[2022,3,160],[2022,9,95],[2023,3,130],[2023,10,120],[2024,1,140],[2024,6,105],[2025,1,100],[2025,5,100]],
+  br:[[2020,1,66],[2020,4,22],[2020,10,42],[2021,6,75],[2022,3,128],[2022,9,90],[2023,3,78],[2023,9,95],[2024,1,78],[2024,6,85],[2025,1,75],[2025,5,78]],
+  ng:[[2020,1,5.8],[2020,4,2.1],[2021,1,7.0],[2022,3,40],[2022,8,70],[2022,12,25],[2023,6,10],[2024,1,8],[2024,6,11],[2025,1,12],[2025,5,12]],
+  ru:[[2020,1,1.35],[2020,5,1.10],[2021,3,2.10],[2022,3,2.20],[2022,10,1.45],[2023,6,1.60],[2024,1,1.55],[2024,9,1.75],[2025,1,1.80],[2025,5,1.85]],
+};
+const buildDemo=(key)=>{
+  const pts=(ANCHORS[key]||[]).map(([y,m,v])=>({idx:(y-2020)*12+(m-1),value:v}));
+  if(!pts.length)return[];
+  const now=new Date(); const maxIdx=(now.getFullYear()-2020)*12+now.getMonth(); const out=[];
+  for(let i=0;i<=maxIdx;i++){
+    let lo=pts[0],hi=pts[pts.length-1];
+    for(let k=0;k<pts.length-1;k++){if(pts[k].idx<=i&&pts[k+1].idx>=i){lo=pts[k];hi=pts[k+1];break;}}
+    const t=lo.idx===hi.idx?0:(i-lo.idx)/(hi.idx-lo.idx);
+    const v=lo.value+(hi.value-lo.value)*(1-Math.cos(t*Math.PI))/2;
+    const rng=((((key.charCodeAt(0)*7919+i*1013904223)&0x7fffffff)/0x7fffffff)-0.5)*v*0.012;
+    const yr=2020+Math.floor(i/12),mo=String((i%12)+1).padStart(2,'0');
+    out.push({date:`${yr}M${mo}`,value:Math.max(0.001,v+rng)});
+  }
+  return out;
+};
+
+// ── WB FETCH ───────────────────────────────────────────────
+const fetchWB=async(code)=>{
+  const urls=[
+    `https://api.worldbank.org/v2/country/all/indicator/${code}?format=json&date=2020M01:2026M06&frequency=M&per_page=600`,
+    `https://api.worldbank.org/v2/country/all/indicator/${code}?format=json&mrv=80&frequency=M&per_page=600`,
+  ];
+  for(const url of urls){
+    try{
+      const res=await fetch(url,{signal:AbortSignal.timeout(10000)});if(!res.ok)continue;
+      const j=await res.json();const rows=(Array.isArray(j)&&j[1])?j[1]:[];
+      const wld=rows.filter(r=>r.value!=null&&r.value>0&&r.countryiso3code==='WLD');
+      const src=wld.length>=3?wld:rows.filter(r=>r.value!=null&&r.value>0);
+      const seen=new Set(),data=[];
+      src.sort((a,b)=>a.date.localeCompare(b.date)).forEach(r=>{if(!seen.has(r.date)){seen.add(r.date);data.push({date:r.date,value:r.value});}});
+      if(data.length>=6)return data;
+    }catch(_){}
+  }
+  throw new Error('WB unreachable');
+};
+
+// ── FORMATTERS ─────────────────────────────────────────────
+const fN=(v,d=0)=>v==null?'—':new Intl.NumberFormat('de-DE',{minimumFractionDigits:d,maximumFractionDigits:d}).format(v);
+const fP=(v,d=1)=>v==null?'—':`${v>=0?'+':''}${(v*100).toFixed(d)}%`;
+const fC=(v,d=2)=>v==null?'—':`${new Intl.NumberFormat('de-DE',{minimumFractionDigits:d,maximumFractionDigits:d}).format(v)} €`;
+
+// ── IMPELLER ───────────────────────────────────────────────
+const Impeller=({size=64})=>{
+  const b=7,cx=50,cy=50,p=i=>{const a=(i*360/b)*Math.PI/180,sw=.45;return `M ${cx+8*Math.cos(a)} ${cy+8*Math.sin(a)} Q ${cx+28*Math.cos(a+sw/2-.1)} ${cy+28*Math.sin(a+sw/2-.1)} ${cx+42*Math.cos(a+sw)} ${cy+42*Math.sin(a+sw)}`;};
+  return <svg width={size} height={size} viewBox="0 0 100 100" className="spin"><circle cx={cx} cy={cy} r={45} fill="none" stroke="rgba(255,255,255,.18)" strokeWidth=".5"/><circle cx={cx} cy={cy} r={6} fill="rgba(255,255,255,.85)"/>{Array.from({length:b}).map((_,i)=><path key={i} d={p(i)} stroke="rgba(255,255,255,.7)" strokeWidth="2.5" strokeLinecap="round" fill="none"/>)}</svg>;
+};
+
+// ── SPARKLINE ──────────────────────────────────────────────
+const Spark=({hist,jan2020val,color})=>{
+  const data=(hist||[]).slice(-24).map((d,i)=>({i,v:d.value}));
+  if(data.length<3)return <div style={{height:28}}/>;
+  return(<ResponsiveContainer width="100%" height={28}><LineChart data={data} margin={{top:2,right:0,bottom:0,left:0}}><ReferenceLine y={jan2020val} stroke={K.neutral} strokeDasharray="3 2" strokeWidth={1}/><Line type="monotone" dataKey="v" stroke={color} strokeWidth={1.5} dot={false}/></LineChart></ResponsiveContainer>);
+};
+
+// ── MARKTÜBERSICHT ZEILE ───────────────────────────────────
+const MarktZeile=({c,hist,spotUSD,isLive})=>{
+  const h=hist||[];
+  const jan2020=h.find(d=>d.date==='2020M01');
+  const jan2020usd=jan2020?.value||(c.baselineEUR*ECB_JAN2020);
+  const spotEurPkg=c.toEurPerKg(spotUSD); const jan2020EurPkg=c.toEurPerKg(jan2020usd);
+  const marktChg=(spotEurPkg-jan2020EurPkg)/jan2020EurPkg;
+  const trend3m=h.length>=3?(h[h.length-1].value/h[h.length-3].value-1):0;
+  const color=marktChg>0.1?K.bear:marktChg>0?K.neutral:K.bull;
+  const d=c.baselineEUR<10?4:2;
+  return(
+    <tr className="rh" style={{borderTop:`1px solid ${K.border}`}}>
+      <td style={{padding:'8px 16px'}}>
+        <div style={{display:'flex',alignItems:'center',gap:8}}>
+          <span className="font-medium text-sm" style={{color:K.ink}}>{c.name}</span>
+          <span className={isLive?'blv':'bdm'}>{isLive?'●':'◎'}</span>
+        </div>
+        <div className="pm" style={{fontSize:9,color:K.inkMuted,paddingLeft:0,marginTop:2}}>{c.surchargeNote}</div>
+      </td>
+      <td style={{padding:'8px 12px',textAlign:'right'}}>
+        <span className="num text-sm" style={{color:K.ink}}>{spotUSD>1000?fN(spotUSD,0):spotUSD>10?fN(spotUSD,1):fN(spotUSD,3)}</span>
+        <span className="pm" style={{fontSize:9,color:K.inkMuted,marginLeft:4}}>{c.unit}</span>
+      </td>
+      <td style={{padding:'8px 12px',textAlign:'right'}}><span className="num font-semibold text-sm" style={{color}}>{fP(marktChg)}</span></td>
+      <td style={{padding:'8px 12px',textAlign:'right'}}><span className="num" style={{fontSize:12,color:trend3m>0.02?K.bear:trend3m<-0.02?K.bull:K.neutral}}>{fP(trend3m)}</span></td>
+      <td style={{padding:'4px 12px',width:100}}><Spark hist={hist} jan2020val={jan2020usd} color={color}/></td>
+      <td style={{padding:'8px 16px',textAlign:'right'}}><span className="num" style={{fontSize:12,color:K.inkSoft}}>{fN(jan2020EurPkg,d)} €/kg</span></td>
+      <td style={{padding:'8px 16px',textAlign:'right'}}><span className="num font-semibold text-sm" style={{color:marktChg>0.05?K.bear:K.bull}}>{fN(spotEurPkg,d)} €/kg</span></td>
+    </tr>
+  );
+};
+
+// ── WERKSTOFF LOOKUP INPUT ─────────────────────────────────
+const WerkstoffInput=({value,onChange,result})=>(
+  <div>
+    <div style={{position:'relative',width:'100%',maxWidth:380}}>
+      <span style={{position:'absolute',left:10,top:'50%',transform:'translateY(-50%)',color:K.inkMuted,fontSize:13}}>⌕</span>
+      <input type="text" value={value} onChange={e=>onChange(e.target.value)}
+        placeholder="z.B. 1.4517, GJL-250, Hastelloy …"
+        style={{width:'100%',padding:'8px 10px 8px 30px',border:`1px solid ${result?K.blue:K.borderStrong}`,fontFamily:'IBM Plex Mono',fontSize:13,color:K.ink,background:'white'}}/>
+    </div>
+    {result&&(
+      <div className="fade" style={{marginTop:6,padding:'8px 12px',background:K.blueMist,borderLeft:`3px solid ${K.blue}`}}>
+        <span className="font-semibold text-sm" style={{color:K.blue}}>{result.name}</span>
+        <span className="pm" style={{fontSize:10,color:K.inkSoft,marginLeft:12}}>{result.beschreibung}</span>
+        <div style={{display:'flex',gap:6,flexWrap:'wrap',marginTop:6}}>
+          {DEFS.map(d=>{const a=result.anteile[d.key];if(!a)return null;return(
+            <span key={d.key} style={{background:'white',border:`1px solid ${K.border}`,padding:'2px 8px',fontSize:10,fontFamily:'IBM Plex Mono',color:K.ink}}>{d.label}: <strong style={{color:K.blue}}>{a}%</strong></span>
+          );})}
+          <span style={{background:'white',border:`1px solid ${K.border}`,padding:'2px 8px',fontSize:10,fontFamily:'IBM Plex Mono',color:K.neutral}}>Rohstoff im Zuschlag: <strong>{result.rohstoffAnteilImZuschlag}%</strong></span>
+        </div>
+        {result.hinweis&&<div className="pm" style={{fontSize:9,color:K.inkMuted,marginTop:6}}>{result.hinweis}</div>}
+      </div>
+    )}
+    {!result&&value.length>=3&&(
+      <div className="pm" style={{fontSize:10,color:K.neutral,marginTop:4}}>Nicht gefunden — Anteile manuell anpassen. Unterstützt: 1.4408 · 1.4517 · 1.4571 · 1.0619 · GJL-250 · GJS-400 · C-276 · CuSn10</div>
+    )}
+  </div>
+);
+
+// ── POSITIONS-KARTE ────────────────────────────────────────
+const PositionsKarte=({position,onChange})=>{
+  const {beschreibung,werkstoff,rohgewicht,menge,grundpreis,legZuschlag,gasZuschlag,stromZuschlag,rohstoffAnteilImZuschlag,werkstoffData}=position;
+  const werkstoffResult = werkstoff.length>=2 ? lookupWerkstoff(werkstoff) : null;
+  const prevRef = useRef(null);
+  useEffect(()=>{
+    if(werkstoffResult && werkstoffResult.name !== prevRef.current){
+      prevRef.current = werkstoffResult.name;
+      onChange('werkstoffData', werkstoffResult);
+      onChange('rohstoffAnteilImZuschlag', String(werkstoffResult.rohstoffAnteilImZuschlag));
+    }
+    if(!werkstoffResult) prevRef.current = null;
+  },[werkstoffResult]);
+
+  const numInput=(label,key,placeholder,suffix,opts={})=>(
+    <div style={{display:'flex',flexDirection:'column',gap:4}}>
+      <label className="pm" style={{fontSize:9,letterSpacing:'.15em',textTransform:'uppercase',color:opts.accent||K.inkMuted}}>{label}</label>
+      <div style={{display:'flex',alignItems:'center',gap:5}}>
+        <input type="number" value={position[key]} onChange={e=>onChange(key,e.target.value)}
+          placeholder={placeholder} min={0} step={opts.step||'any'}
+          style={{width:'100%',padding:'7px 9px',border:`1px solid ${opts.accent?opts.accent+'60':K.borderStrong}`,fontFamily:'IBM Plex Mono',fontSize:14,color:K.ink,fontWeight:500,background:opts.bg||'white'}}/>
+        <span className="pm" style={{fontSize:12,color:K.inkSoft,flexShrink:0,whiteSpace:'nowrap'}}>{suffix}</span>
+      </div>
+      {opts.hint&&<span className="pm" style={{fontSize:9,color:K.inkMuted}}>{opts.hint}</span>}
+    </div>
+  );
+
+  return(
+    <div style={{background:'white',border:`1px solid ${K.border}`}}>
+      <div style={{background:K.blueDark,padding:'10px 20px',display:'flex',alignItems:'center',gap:12}}>
+        <span className="pm font-semibold" style={{fontSize:13,color:'white',letterSpacing:'.05em'}}>Position prüfen</span>
+        {werkstoffData&&<span className="bws">{werkstoffData.name}</span>}
+        <span className="pm" style={{fontSize:10,color:'rgba(255,255,255,.4)',marginLeft:'auto'}}>Daten aus Lieferantenrechnung eingeben</span>
+      </div>
+      <div style={{padding:'16px 20px',display:'grid',gridTemplateColumns:'1fr 1fr',gap:20}}>
+        {/* Linke Seite: Positionsdaten */}
+        <div style={{display:'flex',flexDirection:'column',gap:12}}>
+          <div className="pm" style={{fontSize:9,letterSpacing:'.2em',textTransform:'uppercase',color:K.inkMuted}}>Positionsdaten</div>
+          <div style={{display:'flex',flexDirection:'column',gap:4}}>
+            <label className="pm" style={{fontSize:9,letterSpacing:'.15em',textTransform:'uppercase',color:K.inkMuted}}>Beschreibung</label>
+            <input type="text" value={beschreibung} onChange={e=>onChange('beschreibung',e.target.value)} placeholder="z.B. LAUFRAD"
+              style={{padding:'7px 9px',border:`1px solid ${K.borderStrong}`,fontFamily:'IBM Plex Sans',fontSize:13,color:K.ink,background:'white'}}/>
+          </div>
+          <div style={{display:'flex',flexDirection:'column',gap:4}}>
+            <label className="pm" style={{fontSize:9,letterSpacing:'.15em',textTransform:'uppercase',color:K.inkMuted}}>Werkstoff (Nummer)</label>
+            <WerkstoffInput value={werkstoff} onChange={v=>onChange('werkstoff',v)} result={werkstoffResult}/>
+          </div>
+          <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:12}}>
+            {numInput('Rohgewicht','rohgewicht','590','kg/Stk',{step:1})}
+            {numInput('Menge','menge','1','Stk',{step:1,hint:'Bestellmenge'})}
+            {numInput('Grundpreis','grundpreis','16.900','€/Stk',{step:100})}
+          </div>
+        </div>
+        {/* Rechte Seite: Zuschläge */}
+        <div style={{display:'flex',flexDirection:'column',gap:12}}>
+          <div className="pm" style={{fontSize:9,letterSpacing:'.2em',textTransform:'uppercase',color:K.inkMuted}}>Zuschläge aus Rechnung</div>
+          <div style={{padding:'12px 14px',background:'#FFF9F9',border:`1px solid ${K.supplier}30`,borderLeft:`3px solid ${K.supplier}`}}>
+            {numInput('Legierungszuschlag (Lieferant gesamt)','legZuschlag','7,14','€/kg',{accent:K.supplier,bg:'white',hint:'Direkt von der Rechnung übernehmen'})}
+          </div>
+          <div style={{display:'flex',flexDirection:'column',gap:4}}>
+            <div style={{display:'flex',alignItems:'baseline',gap:6}}>
+              <label className="pm" style={{fontSize:9,letterSpacing:'.15em',textTransform:'uppercase',color:K.neutral}}>davon rohstoffgetrieben</label>
+              <span className="pm" style={{fontSize:9,color:K.inkMuted}}>Rest = Löhne + Energie + OH</span>
+            </div>
+            <div style={{display:'flex',alignItems:'center',gap:5}}>
+              <input type="number" value={rohstoffAnteilImZuschlag} onChange={e=>onChange('rohstoffAnteilImZuschlag',e.target.value)}
+                min={0} max={100} step={5}
+                style={{width:100,padding:'7px 9px',border:`1px solid ${K.neutral}50`,fontFamily:'IBM Plex Mono',fontSize:14,color:K.ink,fontWeight:500,background:'white'}}/>
+              <span className="pm" style={{fontSize:12,color:K.inkSoft}}>%</span>
+              {werkstoffData&&<span className="pm" style={{fontSize:9,color:K.blue,marginLeft:4}}>↑ {werkstoffData.rohstoffAnteilImZuschlag}% lt. Datenbank</span>}
+            </div>
+          </div>
+          <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>
+            {numInput('Gaszuschlag','gasZuschlag','0,87','€/kg')}
+            {numInput('Stromzuschlag','stromZuschlag','0,73','€/kg')}
+          </div>
+        </div>
+      </div>
+      {/* Zuschlag-Übersicht */}
+      {((parseFloat(legZuschlag)||0)+(parseFloat(gasZuschlag)||0)+(parseFloat(stromZuschlag)||0))>0&&(
+        <div style={{borderTop:`1px solid ${K.border}`,padding:'10px 20px',background:K.surfaceAlt,display:'flex',gap:20,flexWrap:'wrap',alignItems:'center'}}>
+          <span className="pm" style={{fontSize:10,color:K.inkMuted}}>Gesamtzuschlag/kg:</span>
+          {[{l:'Legierung',v:parseFloat(legZuschlag)||0,c:K.supplier},{l:'Gas',v:parseFloat(gasZuschlag)||0,c:K.neutral},{l:'Strom',v:parseFloat(stromZuschlag)||0,c:K.neutral}].map(({l,v,c})=>v>0?(
+            <span key={l} className="num" style={{fontSize:12,color:c}}><span className="pm" style={{fontSize:9,color:K.inkMuted,fontWeight:400}}>{l}: </span>{fN(v,2)} €/kg</span>
+          ):null)}
+          <span className="num font-bold" style={{fontSize:14,color:K.ink}}>{fN((parseFloat(legZuschlag)||0)+(parseFloat(gasZuschlag)||0)+(parseFloat(stromZuschlag)||0),2)} €/kg gesamt</span>
+          {parseFloat(rohgewicht)>0&&(()=>{
+            const gKg=parseFloat(rohgewicht)*(parseFloat(menge)||1);
+            const gZ=((parseFloat(legZuschlag)||0)+(parseFloat(gasZuschlag)||0)+(parseFloat(stromZuschlag)||0))*gKg;
+            return <span className="num" style={{fontSize:12,color:K.inkSoft,marginLeft:'auto'}}>× {fN(parseFloat(rohgewicht),0)} kg{(parseFloat(menge)||1)>1?` × ${fN(parseFloat(menge),0)} Stk`:''} = {fC(gZ,2)}</span>;
+          })()}
+        </div>
+      )}
+    </div>
+  );
+};
+
+// ── ANALYSE ZEILE ──────────────────────────────────────────
+const AnalyseZeile=({c,hist,spotUSD,isLive,position})=>{
+  const {legZuschlag,rohstoffAnteilImZuschlag,werkstoffData,rohgewicht,menge}=position;
+  const anteilPct = werkstoffData ? (werkstoffData.anteile[c.key]||0) : 0;
+  if(anteilPct===0) return null;
+  const h=hist||[];
+  const jan2020=h.find(d=>d.date==='2020M01');
+  const jan2020usd=jan2020?.value||(c.baselineEUR*ECB_JAN2020);
+  const jan2020EurPkg=c.toEurPerKg(jan2020usd);
+  const spotEurPkg=c.toEurPerKg(spotUSD);
+  const deltaEurPkg=spotEurPkg-jan2020EurPkg;
+  const marktChgPct=deltaEurPkg/jan2020EurPkg;
+  const legN=parseFloat(legZuschlag)||0;
+  const rohstoffAnteilN=(parseFloat(rohstoffAnteilImZuschlag)||70)/100;
+  const rohgewichtN=parseFloat(rohgewicht)||0;
+  const mengeN=parseFloat(menge)||1;
+  const gesamtKg=rohgewichtN*mengeN;
+  const gesamtAnteil=werkstoffData?DEFS.reduce((s,d)=>s+(werkstoffData.anteile[d.key]||0),0):100;
+  const relativerAnteil=gesamtAnteil>0?anteilPct/gesamtAnteil:anteilPct/100;
+  const rohstoffGefordert=legN*rohstoffAnteilN*relativerAnteil;
+  const berechtigt=(anteilPct/100)*deltaEurPkg;
+  const delta=rohstoffGefordert-berechtigt;
+  const deltaAbs=gesamtKg>0?delta*gesamtKg:null;
+  const relDelta=Math.abs(berechtigt)>0.0001?delta/Math.abs(berechtigt):null;
+  const verdict=relDelta==null?'neutral':relDelta>0.05?'over':relDelta>0.01?'slight':relDelta<-0.05?'under':'fair';
+  const VC={over:{color:K.bear,bg:'#FEF2F2',label:'↑ Überhöht'},slight:{color:K.neutral,bg:'#FFFBEB',label:'↑ Leicht überhöht'},fair:{color:K.bull,bg:'#F0FDF4',label:'✓ Berechtigt'},under:{color:K.buyer,bg:'#ECFDF5',label:'↓ Unter Markt'},neutral:{color:K.inkMuted,bg:'white',label:'—'}};
+  const vc=VC[verdict];
+  const marktColor=marktChgPct>0.05?K.bear:marktChgPct>0?K.neutral:K.bull;
+  const d=c.baselineEUR<10?4:2;
+  return(
+    <tr style={{borderTop:`1px solid ${K.border}`,background:vc.bg}}>
+      <td style={{padding:'10px 16px'}}>
+        <span className="font-semibold text-sm" style={{color:K.ink}}>{c.name}</span>
+        <span className={isLive?'blv':'bdm'} style={{marginLeft:6}}>{isLive?'●':'◎'}</span>
+        <div className="pm" style={{fontSize:9,color:K.inkMuted,marginTop:2}}>{c.surchargeNote}</div>
+      </td>
+      <td style={{padding:'10px 12px',textAlign:'right'}}>
+        <div className="num font-semibold text-sm" style={{color:K.blue}}>{anteilPct}%</div>
+        <div className="pm" style={{fontSize:9,color:K.inkMuted}}>im Werkstoff</div>
+      </td>
+      <td style={{padding:'10px 12px',textAlign:'right'}}>
+        <div className="num font-semibold text-sm" style={{color:marktColor}}>{fP(marktChgPct)}</div>
+        <div className="pm" style={{fontSize:9,color:K.inkMuted}}>Δ {deltaEurPkg>=0?'+':''}{fN(deltaEurPkg,d)} €/kg</div>
+      </td>
+      <td style={{padding:'10px 12px',textAlign:'right'}}>
+        <div className="num font-semibold text-sm" style={{color:K.bull}}>{fN(berechtigt,3)} €/kg</div>
+        <div className="pm" style={{fontSize:9,color:K.inkMuted}}>{anteilPct}% × Δ{fN(deltaEurPkg,d)}</div>
+      </td>
+      <td style={{padding:'10px 12px',textAlign:'right'}}>
+        <div className="num font-semibold text-sm" style={{color:K.supplier}}>{fN(rohstoffGefordert,3)} €/kg</div>
+        <div className="pm" style={{fontSize:9,color:K.inkMuted}}>{fN(relativerAnteil*100,0)}% des Rohstoff-Zuschlags</div>
+      </td>
+      <td style={{padding:'10px 12px',textAlign:'right'}}>
+        <div className="num font-bold text-sm" style={{color:vc.color}}>{delta>=0.001?`+${fN(delta,3)}`:delta<=-0.001?fN(delta,3):'≈ 0'} €/kg</div>
+        {deltaAbs!=null&&Math.abs(deltaAbs)>=0.01&&<div className="num" style={{fontSize:10,color:vc.color}}>{deltaAbs>0?`+${fC(deltaAbs,2)}`:fC(deltaAbs,2)}</div>}
+      </td>
+      <td style={{padding:'10px 16px',textAlign:'center'}}>
+        <span className="pm font-semibold" style={{fontSize:10,color:vc.color,background:'white',padding:'3px 10px',border:`1px solid ${vc.color}30`,display:'inline-block'}}>{vc.label}</span>
+      </td>
+    </tr>
+  );
+};
+
+// ── ZUSAMMENFASSUNG ────────────────────────────────────────
+const Zusammenfassung=({position,spotMap,histMap})=>{
+  const {legZuschlag,gasZuschlag,stromZuschlag,rohstoffAnteilImZuschlag,werkstoffData,rohgewicht,menge,grundpreis}=position;
+  const legN=parseFloat(legZuschlag)||0;
+  const rohgewichtN=parseFloat(rohgewicht)||0;
+  const mengeN=parseFloat(menge)||1;
+  const gesamtKg=rohgewichtN*mengeN;
+  const grundpreisN=parseFloat(grundpreis)||0;
+  const rohstoffAnteilN=(parseFloat(rohstoffAnteilImZuschlag)||70)/100;
+  const gasN=parseFloat(gasZuschlag)||0;
+  const stromN=parseFloat(stromZuschlag)||0;
+  if(!werkstoffData||legN===0)return null;
+  let berechtigtLeg=0;
+  DEFS.forEach(c=>{
+    const aPct=werkstoffData.anteile[c.key]||0; if(!aPct)return;
+    const h=histMap[c.key]||[]; const j2020=h.find(d=>d.date==='2020M01');
+    const j2020usd=j2020?.value||(c.baselineEUR*ECB_JAN2020);
+    berechtigtLeg+=(aPct/100)*(c.toEurPerKg(spotMap[c.key])-c.toEurPerKg(j2020usd));
+  });
+  const nichtRohstoff=legN*(1-rohstoffAnteilN);
+  const gefordertRohstoff=legN*rohstoffAnteilN;
+  const delta=gefordertRohstoff-berechtigtLeg;
+  const gefordertGes=legN+gasN+stromN;
+  const berechtigtGes=berechtigtLeg+nichtRohstoff+gasN+stromN;
+  const deltaGes=gefordertGes-berechtigtGes;
+  const deltaAbs=gesamtKg>0?deltaGes*gesamtKg:null;
+  const relDelta=delta/Math.abs(berechtigtLeg||0.001);
+  const verdict=Math.abs(gefordertRohstoff)<0.001?null:relDelta>0.05?'over':relDelta>0.01?'slight':relDelta<-0.05?'under':'fair';
+  const VC={
+    over:{color:K.bear,Icon:'✗',label:'Legierungszuschlag nicht vollständig berechtigt'},
+    slight:{color:K.neutral,Icon:'⚠',label:'Legierungszuschlag teilweise berechtigt'},
+    fair:{color:K.bull,Icon:'✓',label:'Legierungszuschlag marktgerecht'},
+    under:{color:K.buyer,Icon:'✓',label:'Legierungszuschlag unter Marktanker'},
+  };
+  const vc=verdict?VC[verdict]:null;
+  const mengeLabel=mengeN>1?`${fN(mengeN,0)} Stk × ${fN(rohgewichtN,0)} kg`:`${fN(rohgewichtN,0)} kg`;
+  return(
+    <div className="fade" style={{background:vc?vc.color+'0D':'white',border:`2px solid ${vc?vc.color:K.border}`,marginTop:8}}>
+      {vc&&(
+        <div style={{background:vc.color,padding:'10px 20px',display:'flex',alignItems:'center',gap:10}}>
+          <span style={{color:'white',fontSize:16}}>{vc.Icon}</span>
+          <span className="font-semibold" style={{color:'white',fontSize:14}}>{vc.label}</span>
+          {mengeN>1&&<span className="pm" style={{fontSize:11,color:'rgba(255,255,255,.7)',marginLeft:8}}>{fN(mengeN,0)} Stk · {fN(gesamtKg,0)} kg gesamt</span>}
+        </div>
+      )}
+      <div style={{padding:'16px 20px',display:'grid',gridTemplateColumns:'repeat(4,1fr)',gap:12}}>
+        {[
+          {label:'Rohstoff berechtigt',val:berechtigtLeg,suffix:'€/kg',color:K.bull},
+          {label:'Rohstoff gefordert', val:gefordertRohstoff,suffix:'€/kg',color:vc?.color||K.inkSoft},
+          {label:'Differenz Rohstoff', val:delta,suffix:'€/kg',color:delta>0.01?K.bear:K.bull,sign:true},
+          {label:`Differenz (${mengeLabel})`,val:deltaAbs,suffix:'€',color:deltaAbs!=null&&deltaAbs>0.01?K.bear:K.bull,sign:true},
+        ].map(({label,val,suffix,color,sign})=>(
+          <div key={label} style={{background:'white',padding:'10px 14px',border:`1px solid ${K.border}`}}>
+            <div className="pm" style={{fontSize:9,textTransform:'uppercase',color:K.inkMuted,marginBottom:4}}>{label}</div>
+            <div className="num font-bold" style={{fontSize:20,color,lineHeight:1}}>{val==null?'—':(sign&&val>0.001?'+':'')+fN(val,2)}</div>
+            <div className="pm" style={{fontSize:9,color:K.inkMuted}}>{suffix}</div>
+          </div>
+        ))}
+      </div>
+      {nichtRohstoff>0&&(
+        <div style={{borderTop:`1px solid ${K.border}`,padding:'8px 20px',background:K.surfaceAlt}}>
+          <span className="pm" style={{fontSize:10,color:K.inkMuted}}>
+            Nicht-rohstoffgetriebener Anteil (Löhne/Energie/OH): <strong style={{color:K.neutral}}>{fN(nichtRohstoff,2)} €/kg</strong>
+            {gesamtKg>0&&<> = <strong style={{color:K.neutral}}>{fC(nichtRohstoff*gesamtKg,2)} ({mengeLabel})</strong></>}
+            &nbsp;— separat verhandeln, kein Marktanker verfügbar.
+          </span>
+        </div>
+      )}
+      {grundpreisN>0&&rohgewichtN>0&&(
+        <div style={{borderTop:`1px solid ${K.border}`,padding:'10px 20px',display:'flex',gap:20,flexWrap:'wrap',alignItems:'center'}}>
+          <span className="pm font-semibold" style={{fontSize:10,color:K.ink}}>Gesamtrechnung {mengeN>1?`· ${fN(mengeN,0)} Stk`:'/Stk'}:</span>
+          {[
+            {l:'Grundpreis',v:grundpreisN*mengeN},
+            {l:'Zuschlag berechtigt',v:berechtigtGes*gesamtKg},
+            {l:'Zuschlag gefordert',v:gefordertGes*gesamtKg},
+            {l:'Gesamt berechtigt',v:grundpreisN*mengeN+berechtigtGes*gesamtKg,bold:true,color:K.bull},
+            {l:'Gesamt gefordert',v:grundpreisN*mengeN+gefordertGes*gesamtKg,bold:true,color:vc?.color||K.inkSoft},
+          ].map(({l,v,bold,color})=>(
+            <div key={l} style={{textAlign:'center'}}>
+              <div className="pm" style={{fontSize:9,color:K.inkMuted}}>{l}</div>
+              <div className="num" style={{fontSize:bold?16:13,fontWeight:bold?700:400,color:color||K.inkSoft}}>{fC(v,2)}</div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
+// ── SECTION DIVIDER ────────────────────────────────────────
+const SD=({label,color})=>(
+  <div style={{display:'flex',alignItems:'center',gap:20,margin:'20px 0 12px'}}>
+    <div style={{flex:1,height:3,borderRadius:2,background:`linear-gradient(90deg,${color},${color}60)`}}/>
+    <div style={{background:color,padding:'7px 20px'}}><span className="pm font-semibold" style={{fontSize:13,color:'white',letterSpacing:'.08em',textTransform:'uppercase'}}>{label}</span></div>
+    <div style={{flex:1,height:3,borderRadius:2,background:`linear-gradient(90deg,${color}60,${color})`}}/>
+  </div>
+);
+
+// ── APP ────────────────────────────────────────────────────
+function App(){
+  const [spotMap,setSpotMap]=useState(()=>{const m={};DEFS.forEach(d=>{m[d.key]=d.spotUSD;});return m;});
+  const [hist,setHist]=useState(()=>{const h={};DEFS.forEach(d=>{h[d.key]=buildDemo(d.key);});return h;});
+  const [wbLive,setWbLive]=useState([]);
+  const [loading,setLoading]=useState(false);
+  const [updAt,setUpdAt]=useState(null);
+  const [pos,setPos]=useState({
+    beschreibung:'',werkstoff:'',rohgewicht:'',menge:'',grundpreis:'',
+    legZuschlag:'',gasZuschlag:'',stromZuschlag:'',
+    rohstoffAnteilImZuschlag:'70',werkstoffData:null,
+  });
+  const updatePos=(k,v)=>setPos(p=>({...p,[k]:v}));
+
+  const fetchAll=useCallback(async()=>{
+    setLoading(true);const lv=[];
+    await Promise.all(DEFS.map(async def=>{
+      try{const data=await fetchWB(def.wbCode);if(data.length>=6){setHist(h=>({...h,[def.key]:data}));setSpotMap(m=>({...m,[def.key]:data[data.length-1].value}));lv.push(def.name);}}
+      catch(_){}
+    }));
+    setWbLive(lv);setLoading(false);
+    setUpdAt(new Date().toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'}));
+  },[]);
+  useEffect(()=>{fetchAll();},[fetchAll]);
+
+  const today=new Date().toLocaleDateString('de-DE',{day:'2-digit',month:'2-digit',year:'numeric'});
+  const relevanteRohstoffe=pos.werkstoffData?DEFS.filter(c=>(pos.werkstoffData.anteile[c.key]||0)>0):[];
+
+  return(
+    <div style={{background:K.surfaceAlt,color:K.ink,minHeight:'100vh'}}>
+
+      {/* HEADER */}
+      <header style={{background:`linear-gradient(135deg,${K.blueDark} 0%,${K.blue} 60%,${K.blueLight} 130%)`,position:'relative',overflow:'hidden'}}>
+        <div className="bg-grid" style={{position:'absolute',inset:0,opacity:.5}}/>
+        <div style={{position:'absolute',right:-32,top:-32,opacity:.3}}><Impeller size={240}/></div>
+        <div style={{maxWidth:1400,margin:'0 auto',padding:'28px 32px',display:'flex',alignItems:'flex-end',justifyContent:'space-between',flexWrap:'wrap',gap:16,position:'relative',zIndex:1}}>
+          <div>
+            <div style={{display:'flex',alignItems:'baseline',gap:16,marginBottom:4}}>
+              <span className="pm font-semibold" style={{fontSize:28,lineHeight:1,color:'white'}}>Procurement</span>
+              <span className="pm" style={{fontSize:11,letterSpacing:'.3em',textTransform:'uppercase',color:'rgba(255,255,255,.6)'}}>Intelligence Platform</span>
+              <span className="pm" style={{fontSize:11,padding:'2px 8px',background:'rgba(255,255,255,.15)',color:'rgba(255,255,255,.9)',border:'1px solid rgba(255,255,255,.25)'}}>ZUSCHLAG-CHECK</span>
+            </div>
+            <h1 style={{fontSize:28,fontWeight:300,color:'white',letterSpacing:'-.01em'}}>Lieferantenzuschläge prüfen</h1>
+            <p style={{fontSize:14,color:'rgba(255,255,255,.6)',marginTop:6,fontWeight:300}}>Einmal eingeben · Werkstoff-Lookup · Rohstoff-Analyse automatisch · Löhne/OH separat</p>
+          </div>
+          <div style={{display:'flex',flexDirection:'column',alignItems:'flex-end',gap:8}}>
+            <div className="pm" style={{fontSize:11,color:'rgba(255,255,255,.7)',textAlign:'right'}}>
+              <div>{today}</div>
+              {updAt&&<div style={{color:'rgba(255,255,255,.5)'}}>DATEN · {updAt}</div>}
+              {wbLive.length>0&&<div style={{color:'#86efac'}}>● WB LIVE · {wbLive.length}/7</div>}
+            </div>
+            <button onClick={fetchAll} disabled={loading} className="pm"
+              style={{display:'flex',alignItems:'center',gap:8,padding:'6px 14px',fontSize:12,background:'rgba(255,255,255,.15)',color:'white',border:'1px solid rgba(255,255,255,.3)',cursor:'pointer',opacity:loading?.6:1}}>
+              <span style={{display:'inline-block',animation:loading?'fsp .9s linear infinite':'none'}}>↻</span>
+              {loading?'Laden …':'WB-Daten abrufen'}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* STATUS BAR */}
+      <div className="pm" style={{fontSize:11,padding:'8px 32px',display:'flex',flexWrap:'wrap',alignItems:'center',gap:16,borderBottom:`1px solid ${K.border}`,background:K.surfaceAlt}}>
+        {loading&&<span style={{color:K.blue}}>↻ World Bank …</span>}
+        {wbLive.length>0&&<span style={{color:'#059669'}}>● WB Live: {wbLive.join(', ')}</span>}
+        {wbLive.length<DEFS.length&&<span style={{color:K.neutral}}>◎ Demo: {DEFS.filter(d=>!wbLive.includes(d.name)).map(d=>d.name).join(', ')}</span>}
+        <span style={{color:K.inkMuted,marginLeft:'auto',fontSize:10}}>Berechtigt = Rohstoffanteil_Werkstoff × ΔPreis (€/kg) seit Jan-2020</span>
+      </div>
+
+      <div style={{maxWidth:1400,margin:'0 auto',padding:'20px 32px 60px'}}>
+
+        {/* MARKTÜBERSICHT */}
+        <SD label="▲ Marktübersicht · World Bank Rohstoffpreise" color={K.blue}/>
+        <div style={{background:'white',border:`1px solid ${K.border}`}}>
+          <table style={{width:'100%',borderCollapse:'collapse',fontSize:13}}>
+            <thead><tr style={{background:K.blueDark}}>
+              {['Rohstoff','Spot aktuell','vs. Jan-2020','Trend 3M','Chart 24M','Basis €/kg','Aktuell €/kg'].map((h,i)=>(
+                <th key={h} className="pm" style={{color:'rgba(255,255,255,.6)',fontSize:9,letterSpacing:'.12em',textTransform:'uppercase',padding:'9px 16px',fontWeight:400,textAlign:i===0?'left':i<=3?'right':i===4?'center':'right',borderBottom:`2px solid ${K.blue}`}}>{h}</th>
+              ))}
+            </tr></thead>
+            <tbody>{DEFS.map(c=>(<MarktZeile key={c.key} c={c} hist={hist[c.key]||[]} spotUSD={spotMap[c.key]} isLive={wbLive.includes(c.name)}/>))}</tbody>
+          </table>
+        </div>
+
+        {/* POSITION */}
+        <SD label="▼ Position eingeben · einmalig für alle Rohstoffe" color={K.supplier}/>
+        <PositionsKarte position={pos} onChange={updatePos}/>
+
+        {/* ANALYSE */}
+        {pos.werkstoffData&&pos.legZuschlag&&(
+          <>
+            <SD label="◆ Rohstoff-Analyse · automatisch aus Werkstoffzusammensetzung" color={K.buyer}/>
+            <Zusammenfassung position={pos} spotMap={spotMap} histMap={hist}/>
+            <div style={{background:'white',border:`1px solid ${K.border}`,marginTop:8}}>
+              <table style={{width:'100%',borderCollapse:'collapse',fontSize:13}}>
+                <thead><tr style={{background:K.blueDark}}>
+                  {['Rohstoff','Anteil Werkstoff','Markt Δ vs. 2020','Berechtigt (€/kg)','Gefordert anteilig (€/kg)','Differenz','Urteil'].map((h,i)=>(
+                    <th key={h} className="pm" style={{color:'rgba(255,255,255,.6)',fontSize:9,letterSpacing:'.12em',textTransform:'uppercase',padding:'9px 16px',fontWeight:400,textAlign:i===0?'left':'right',borderBottom:`2px solid ${K.buyer}`}}>{h}</th>
+                  ))}
+                </tr></thead>
+                <tbody>{relevanteRohstoffe.map(c=>(<AnalyseZeile key={c.key} c={c} hist={hist[c.key]||[]} spotUSD={spotMap[c.key]} isLive={wbLive.includes(c.name)} position={pos}/>))}</tbody>
+              </table>
+            </div>
+          </>
+        )}
+
+        {/* Hinweis */}
+        {pos.werkstoffData&&!pos.legZuschlag&&(
+          <div style={{marginTop:8,padding:'14px 20px',background:K.blueMist,borderLeft:`3px solid ${K.blue}`}}>
+            <div className="pm" style={{fontSize:11,color:K.blue}}>Werkstoff erkannt: <strong>{pos.werkstoffData.name}</strong> · Jetzt Legierungszuschlag eingeben → Analyse erscheint automatisch</div>
+          </div>
+        )}
+        {!pos.werkstoffData&&pos.werkstoff.length>=2&&(
+          <div style={{marginTop:8,padding:'14px 20px',background:'white',border:`1px solid ${K.border}`,textAlign:'center'}}>
+            <div className="pm" style={{fontSize:11,color:K.inkMuted}}>Werkstoff nicht erkannt — Analyse erscheint nach Lookup automatisch</div>
+          </div>
+        )}
+        {!pos.werkstoffData&&!pos.werkstoff&&(
+          <div style={{marginTop:8,padding:'14px 20px',background:K.blueMist,borderLeft:`3px solid ${K.blue}`}}>
+            <div className="pm" style={{fontSize:11,color:K.blue}}>Werkstoffnummer eingeben (z.B. <strong>1.4517</strong>) → Anteile werden automatisch befüllt und Rohstoff-Analyse erscheint</div>
+          </div>
+        )}
+
+      </div>
+
+      <footer style={{maxWidth:1400,margin:'0 auto',padding:'20px 32px',borderTop:`1px solid ${K.border}`,background:'white',display:'flex',justifyContent:'space-between',flexWrap:'wrap',gap:8}}>
+        <span className="pm" style={{fontSize:11,color:K.inkMuted}}>World Bank Pink Sheet · Berechtigt = Rohstoffanteil × ΔPreis €/kg · Werkstoff-Datenbank: EN 10213 / EN 10283</span>
+        <span className="pm" style={{fontSize:11,color:K.inkMuted}}>Commodity Intelligence Platform · v5.1 · Zuschlag-Check</span>
+      </footer>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script>
+</body>
+</html>
